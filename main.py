@@ -1,7 +1,12 @@
+import tkinter as tk
+from tkinter import messagebox, ttk
 import mysql.connector
-from datetime import datetime, timedelta
+from datetime import datetime
 
 
+# ======================================
+# CONEXÃO BANCO
+# ======================================
 conexao = mysql.connector.connect(
     host="localhost",
     user="root",
@@ -9,7 +14,6 @@ conexao = mysql.connector.connect(
 )
 
 cursor = conexao.cursor()
-
 
 cursor.execute("CREATE DATABASE IF NOT EXISTS fiadodb")
 cursor.execute("USE fiadodb")
@@ -25,110 +29,144 @@ CREATE TABLE IF NOT EXISTS devedores (
 )
 """)
 
-print("Banco e tabela criados com sucesso!")
 
 # ======================================
-# FUNÇÕES
+# JANELA PRINCIPAL (CRIA ANTES DAS FUNÇÕES)
 # ======================================
+
+janela = tk.Tk()
+janela.title("Sistema de Fiado")
+janela.geometry("600x500")
+
+
+# CAMPOS DE CADASTRO
+frame = tk.Frame(janela)
+frame.pack(pady=10)
+
+tk.Label(frame, text="Nome:").grid(row=0, column=0)
+entry_nome = tk.Entry(frame, width=30)
+entry_nome.grid(row=0, column=1)
+
+tk.Label(frame, text="Valor:").grid(row=1, column=0)
+entry_valor = tk.Entry(frame, width=30)
+entry_valor.grid(row=1, column=1)
+
+tk.Label(frame, text="Observação:").grid(row=2, column=0)
+entry_obs = tk.Entry(frame, width=30)
+entry_obs.grid(row=2, column=1)
+
+tk.Button(frame, text="Cadastrar", command=lambda: cadastrar(), bg="#4CAF50", fg="white").grid(row=3, column=0, columnspan=2, pady=10)
+
+
+# TABELA
+colunas = ("ID", "Nome", "Valor", "Data", "Obs", "Pago")
+tabela = ttk.Treeview(janela, columns=colunas, show="headings")
+
+for coluna in colunas:
+    tabela.heading(coluna, text=coluna)
+
+tabela.pack(fill="both", expand=True)
+
 
 def cadastrar():
-    nome = input("Nome do devedor: ")
-    valor = float(input("valor devido: "))
-    observacao = input("observação (opcional): ")
+    nome = entry_nome.get()
+    valor = entry_valor.get()
+    obs = entry_obs.get()
+
+    if nome == "" or valor == "":
+        messagebox.showerror("Erro", "Preencha nome e valor.")
+        return
 
     comando = "INSERT INTO devedores (nome, valor, data_fiado, observacao) VALUES (%s, %s, %s, %s)"
-    dados = (nome, valor, datetime.now().date(), observacao)
+    dados = (nome, float(valor), datetime.now().date(), obs)
 
     cursor.execute(comando, dados)
     conexao.commit()
-    print("cadastro realizado com sucesso!")
+
+    messagebox.showinfo("Sucesso", "Cadastro realizado!")
+    entry_nome.delete(0, tk.END)
+    entry_valor.delete(0, tk.END)
+    entry_obs.delete(0, tk.END)
+
+    listar()
 
 
 def listar():
+    for item in tabela.get_children():
+        tabela.delete(item)
+
     cursor.execute("SELECT * FROM devedores WHERE pago = 0")
     resultados = cursor.fetchall()
 
-    if not resultados:
-        print("nenhum devedor registrado.")
-        return
-
     for linha in resultados:
-        print(f"ID: {linha[0]} - Nome: {linha[1]} - Valor: R$ {linha[2]} - Data: {linha[3]}")
+        tabela.insert("", "end", values=linha)
 
 
 def quitar():
-    id_dev = int(input("ID do devedor para quitar: "))
-    comando = "UPDATE devedores SET pago = 1 WHERE id = %s"
-    cursor.execute(comando, (id_dev,))
+    selecionado = tabela.focus()
+    if not selecionado:
+        messagebox.showwarning("Aviso", "Selecione um devedor.")
+        return
+
+    valores = tabela.item(selecionado, "values")
+    id_dev = valores[0]
+
+    cursor.execute("UPDATE devedores SET pago = 1 WHERE id = %s", (id_dev,))
     conexao.commit()
-    print("Dívida quitada com sucesso!")
+
+    messagebox.showinfo("Sucesso", "Dívida quitada!")
+    listar()
+
+
+def deletar():
+    selecionado = tabela.focus()
+    if not selecionado:
+        messagebox.showwarning("Aviso", "Selecione um registro.")
+        return
+
+    valores = tabela.item(selecionado, "values")
+    id_dev = valores[0]
+
+    if messagebox.askyesno("Confirmar", f"Excluir registro ID {id_dev}?"):
+        cursor.execute("DELETE FROM devedores WHERE id = %s", (id_dev,))
+        conexao.commit()
+        listar()
 
 
 def aplicar_juros():
     cursor.execute("SELECT id, valor, data_fiado FROM devedores WHERE pago = 0")
     resultados = cursor.fetchall()
 
-    for id_dev, valor, data_fiado in resultados:
-        dias_passados = (datetime.now().date() - data_fiado).days
+    aplicou = False
 
-        if dias_passados > 30:
-            novo_valor = valor * 1.10  # juros de 10%
-            comando = "UPDATE devedores SET valor = %s WHERE id = %s"
-            cursor.execute(comando, (novo_valor, id_dev))
+    for id_dev, valor, data in resultados:
+        dias = (datetime.now().date() - data).days
+
+        if dias > 30:
+            novo_valor = valor * 1.10
+            cursor.execute("UPDATE devedores SET valor = %s WHERE id = %s", (novo_valor, id_dev))
             conexao.commit()
-            print(f"Juros aplicados ao ID {id_dev}! novo valor: R${novo_valor:.2f}")
+            aplicou = True
 
-def deletar():
-    id_dev = int(input("ID do devedor para excluir definitivamente: "))
-
-    # Verifica se o ID existe
-    cursor.execute("SELECT * FROM devedores WHERE id = %s", (id_dev,))
-    resultado = cursor.fetchone()
-
-    if not resultado:
-        print("ID não encontrado! Nenhum registro deletado.")
-        return
-    
-    confirmar = input(f"Tem certeza que deseja excluir o registro ID {id_dev}? (s/n): ").lower()
-
-    if confirmar == "s":
-        cursor.execute("DELETE FROM devedores WHERE id = %s", (id_dev,))
-        conexao.commit()
-        print("Registro deletado com sucesso!")
+    if aplicou:
+        messagebox.showinfo("Juros", "Juros aplicados!")
     else:
-        print("Operação cancelada.")
+        messagebox.showinfo("Juros", "Nenhum devedor com 30+ dias.")
+
+    listar()
 
 
+# BOTÕES
+frame_btn = tk.Frame(janela)
+frame_btn.pack(pady=10)
 
-def menu():
-    while True:
-        print("\n== SISTEMA DE FIADO ==")
-        print("1. Cadastrar novo fiado")
-        print("2. Listar devedores")
-        print("3. Quitar dívida")
-        print("4. Aplicar juros (30+ dias)")
-        print("5. Deletar registro")
-        print("6. Sair")
-
-        opcao = input("Escolha: ")
-
-        if opcao == "1":
-            cadastrar()
-        elif opcao == "2":
-            listar()
-        elif opcao == "3":
-            quitar()
-        elif opcao == "4":
-            aplicar_juros()
-        elif opcao == "5":
-            deletar()
-        elif opcao == "6":
-            break
-        else:
-            print("Opção inválida.")
+tk.Button(frame_btn, text="Quitar dívida", command=quitar, bg="#2196F3", fg="white").grid(row=0, column=0, padx=5)
+tk.Button(frame_btn, text="Deletar", command=deletar, bg="#f44336", fg="white").grid(row=0, column=1, padx=5)
+tk.Button(frame_btn, text="Aplicar juros", command=aplicar_juros, bg="#FF9800", fg="white").grid(row=0, column=2, padx=5)
 
 
-menu()
+listar()
+janela.mainloop()
 
 cursor.close()
 conexao.close()
